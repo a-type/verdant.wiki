@@ -113,6 +113,10 @@ This is the reason the client doesn't send operations in its first message. It m
 
 The client now knows which operations it should pull and send to the server. It responds with those, and we're done.
 
+### Syncing realtime operations
+
+Of course, once you're online, we want things to be more responsive. Syncing operations as they happen lets us have full realtime multiplayer quite easily! Whenever a change is made to a document, the client sends that operation in a message to the server. The server then rebroadcasts the operation to all of its peers.
+
 ### What happens when a replica receives operations
 
 When either the client or server receives new operations, it inserts them into its big global operations list.
