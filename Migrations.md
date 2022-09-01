@@ -250,3 +250,68 @@ When Client B performs its local migration, it will see this state as the final 
 
 This patch would fix our problem, but there's an issue - Client B isn't migrating until well after Client A has made its own version 2 changes. Inserting the patch in clock order would reset the summary A wrote to `''` (JSON patch "add" will overwrite, despite "replace" existing... idk).
 
+As long as we're messing with time, why not group migration operations together? After all, we have already assured that any data which a migration is operating on comes before the migration in history. That means we can safely move the operation which represents the migration itself backward as far as that point.
+
+To accomplish this we can tweak the timestamps for migration operations one last time and add a `\u0000` character after the version number - so they will all be the first operations for version 2, otherwise sorted in timestamp order.
+
+```
+[
+  {
+    op: 'replace',
+    path: '/title',
+    value: 'Initial post',
+  }
+]
+[
+  {
+    op: 'replace',
+    path: '/content',
+    content: 'Some new content',
+  }
+]
+[
+  {
+    op: 'list.push',
+    path: '/tags',
+    value: 'react'
+  }
+]
+[
+  {
+    op: 'replace',
+    path: '/tags/0',
+    value: { name: 'dev', color: '#ff0000' }
+  },
+  {
+    op: 'add',
+    path: '/summary',
+    value: ''
+  },
+]
+[
+  {
+    op: 'replace',
+    path: '/tags/0',
+    value: { name: 'dev', color: '#ff0000' }
+  },
+  {
+    op: 'replace',
+    path: '/tags/1',
+    value: { name: 'react', color: '#00ff00' }
+  },
+  {
+    op: 'add',
+    path: '/summary',
+    value: ''
+  }
+]
+[
+  {
+    op: 'replace',
+    path: '/summary',
+    value: 'First post in my blog'
+  }
+]
+```
+
+With this ordering, we've successfully migrated all our data and avoided overwriting values of version 2 operations as new clients come online!
