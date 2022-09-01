@@ -55,4 +55,198 @@ A,B: 1a, 1b, 1c, 1cc, 1d, 1dd, 1ee, 1ff, 1gg, 1hh, 2e, 2f, 2g, 2h, 2i
 
 And in fact this would be trivial to do without altering the system by changing our logical clock algorithm to always begin with the version number (in a stable, orderable format... like with several 0s prepended).
 
-Since we favor simplicity, this feels good. But are there drawbacks to meddling with time? Fantasy and sci-fi authors seem to think so.
+Since we favor simplicity, this feels good. But are there drawbacks to meddling with time? Fantasy and sci-fi authors seem to think so. Let's explore what our abstract example would look like with real document changes.
+
+First, we need to imagine what the migration change was. Suppose we have a document format:
+
+```ts
+type Post = {
+  id: string;
+  content: string;
+  tags: string[];
+  title: string;
+}
+```
+
+now we migrate it to look like:
+
+```ts
+type Post = {
+  id: string;
+  content: string;
+  tags: { name: string, color: string }[];
+  title: string;
+  summary: string;
+}
+```
+
+So we've expanded tags into an object, and added `summary`. We'll be working with a document baseline for version 1:
+
+```ts
+const post: Post = {
+  id: 'xyz',
+  content: 'Hello world',
+  tags: ['dev'],
+  title: 'First post',
+}
+```
+
+For a contrived example, let's suppose Client A changed the `title` field to `'Initial post'`, then migrated the post up to version 2, running a routine which converted the string tags into tags with colors and adding a blank `summary` field. Then Client A fills in their summary.
+
+```ts
+// first change operation
+[
+  {
+    op: 'replace',
+    path: '/title',
+    value: 'Initial post',
+  }
+]
+// migration operation changes all migrated fields - future operations are all version 2 now
+[
+  {
+    op: 'replace',
+    path: '/tags/0',
+    value: { name: 'dev', color: '#ff0000' }
+  },
+  {
+    op: 'add',
+    path: '/summary',
+    value: ''
+  },
+]
+// setting the summary
+[
+  {
+    op: 'replace',
+    path: '/summary',
+    value: 'First post in my blog'
+  }
+]
+```
+
+Now in the meantime, back on version 1, Client B modifies the `content` and adds a `react` tag.
+
+```
+[
+  {
+    op: 'replace',
+    path: '/content',
+    content: 'Some new content',
+  }
+]
+[
+  {
+    op: 'list.push',
+    path: '/tags',
+    value: 'react'
+  }
+]
+```
+
+if we merge our operation histories in version order naively, we get some trouble.
+
+```
+[
+  {
+    op: 'replace',
+    path: '/title',
+    value: 'Initial post',
+  }
+]
+[
+  {
+    op: 'replace',
+    path: '/content',
+    content: 'Some new content',
+  }
+]
+[
+  {
+    op: 'list.push',
+    path: '/tags',
+    value: 'react'
+  }
+]
+[
+  {
+    op: 'replace',
+    path: '/tags/0',
+    value: { name: 'dev', color: '#ff0000' }
+  },
+  {
+    op: 'add',
+    path: '/summary',
+    value: ''
+  },
+]
+[
+  {
+    op: 'replace',
+    path: '/summary',
+    value: 'First post in my blog'
+  }
+]
+```
+
+Our final document would look like this:
+
+```ts
+const post: Post = {
+  id: 'xyz',
+  title: 'Initial post',
+  content: 'Some new content',
+  tags: [
+    { name: 'dev', color: '#ff0000' },
+    'react'
+  ],
+  summary: 'First post in my blog'
+}
+```
+
+Some notable things happened:
+
+- Changes on fields which stayed the same merged just as well as ever (`title`, `content`)
+- We managed to preserve the intent of adding the `react` tag
+- But we ended up with invalid data for the `tags` field
+
+However, there's an interesting moment in our history, right before Client A's migration operation, were we might have an opportunity to correct the error. At this point in history, our document is still in version 1 format, and looks like this
+
+```
+const post: Post = {
+  id: 'xyz',
+  title: 'Initial post',
+  content: 'Some new content',
+  tags: [
+    'dev',
+    'react'
+  ],
+}
+```
+
+When Client B performs its local migration, it will see this state as the final one before version 2. What if we have Client B perform its own local migration operation?
+
+```
+[
+  {
+    op: 'replace',
+    path: '/tags/0',
+    value: { name: 'dev', color: '#ff0000' }
+  },
+  {
+    op: 'replace',
+    path: '/tags/1',
+    value: { name: 'react', color: '#00ff00' }
+  },
+  {
+    op: 'add',
+    path: '/summary',
+    value: ''
+  }
+]
+```
+
+> Note: we assume color generation is deterministic, or randomness is acceptable.
+
+This patch would fix our problem, but there's an issue - Client B isn't migrating until well after Client A has made its own version 2 changes. Inserting the patch in clock order would reset the summary A wrote to `''` (JSON patch "add" will overwrite, despite "replace" existing... idk).
+
